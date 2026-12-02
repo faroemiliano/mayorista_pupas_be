@@ -35,6 +35,8 @@ from app.services.procesamiento_imagenes_service import ImagenInvalidaError, pro
 
 router = APIRouter(prefix="/api/admin/productos", tags=["Administración - Productos"], dependencies=[Depends(require_admin)])
 
+MAX_PRODUCTOS_DESTACADOS = 8
+
 class VisibilidadProductoRequest(BaseModel):
     visible: bool
 
@@ -354,8 +356,12 @@ def cambiar_destacado(producto_id: int, data: DestacadoProductoRequest, db: Sess
         destacados = db.scalars(
             select(Producto).where(Producto.destacado.is_(True)).with_for_update()
         ).all()
-        if len(destacados) >= 4:
-            raise HTTPException(422, "Podés tener hasta 4 productos destacados. Quitá uno antes de agregar otro.")
+        if len(destacados) >= MAX_PRODUCTOS_DESTACADOS:
+            raise HTTPException(
+                422,
+                f"Podés tener hasta {MAX_PRODUCTOS_DESTACADOS} productos destacados. "
+                "Quitá uno antes de agregar otro.",
+            )
         producto.destacado = True
         producto.orden_destacado = max((item.orden_destacado or 0 for item in destacados), default=0) + 1
     elif not data.destacado:

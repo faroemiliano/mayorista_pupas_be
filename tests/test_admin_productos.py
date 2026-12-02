@@ -254,6 +254,28 @@ def test_admin_puede_ocultar_producto_solo_en_la_tienda(client, db):
     assert administracion.json()["items"][0]["visible_tienda"] is False
 
 
+def test_admin_puede_destacar_hasta_ocho_productos(client, db):
+    productos = [crear_producto(db, numero) for numero in range(100, 109)]
+
+    for orden, producto in enumerate(productos[:8], start=1):
+        response = client.patch(
+            f"/api/admin/productos/{producto.id}/destacado",
+            json={"destacado": True},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["destacado"] is True
+        assert response.json()["orden_destacado"] == orden
+
+    excedente = client.patch(
+        f"/api/admin/productos/{productos[8].id}/destacado",
+        json={"destacado": True},
+    )
+    assert excedente.status_code == 422
+    assert excedente.json()["detail"] == (
+        "Podés tener hasta 8 productos destacados. Quitá uno antes de agregar otro."
+    )
+
+
 def test_admin_crea_producto_web_con_talles_y_precios(client):
     response = client.post("/api/admin/productos/", json={
         "codigo": "WEB-NUEVO-001",
