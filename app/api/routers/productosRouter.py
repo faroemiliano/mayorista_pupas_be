@@ -90,6 +90,12 @@ def listar_productos(
     if not solo_habilitados and not es_administrador(usuario):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Sólo un administrador puede ver productos ocultos.")
 
+    # El catálogo público sólo ofrece artículos que todavía tienen unidades
+    # disponibles. La administración puede omitir el filtro para seguir viendo
+    # los agotados, reponerlos y hacer que reaparezcan automáticamente.
+    if con_stock is None and not es_administrador(usuario):
+        con_stock = True
+
     return get_productos_service(
         db=db,
         buscar=buscar,

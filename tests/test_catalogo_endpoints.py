@@ -230,6 +230,33 @@ def test_filtrar_productos_del_catalogo(
     assert "costo" not in resultado["items"][0]
 
 
+def test_catalogo_publico_oculta_agotados_y_los_muestra_al_reponer(
+    public_client: TestClient,
+    db: Session,
+):
+    ids = crear_catalogo(db)
+    producto = db.get(Producto, ids["producto_id"])
+    producto.stocks[0].stock_real = 0
+    producto.stocks[0].stock_disponible = 0
+    db.commit()
+
+    agotados_publicos = public_client.get("/api/productos/")
+
+    assert agotados_publicos.status_code == 200
+    assert agotados_publicos.json()["total"] == 0
+
+    producto.stocks[0].stock_real = 3
+    producto.stocks[0].stock_disponible = 3
+    db.commit()
+
+    repuestos_publicos = public_client.get("/api/productos/")
+
+    assert repuestos_publicos.status_code == 200
+    assert repuestos_publicos.json()["total"] == 1
+    assert repuestos_publicos.json()["items"][0]["id"] == producto.id
+    assert repuestos_publicos.json()["items"][0]["stock_disponible"] == "3.00"
+
+
 def test_filtrar_por_nombre_de_categoria_incluye_variantes_migradas(
     client: TestClient,
     db: Session,
