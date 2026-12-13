@@ -97,10 +97,13 @@ def registrar(data:RegistroRequest,db:Session=Depends(get_db)):
         password_hash=hashear_password(data.password),
         rol="cliente",
         email_verificado=False,
-        estado_registro="pendiente",
+        # Las cuentas creadas desde el formulario web quedan habilitadas de
+        # inmediato. El estado sigue existiendo para administrar cuentas
+        # antiguas o bloquearlas manualmente desde el panel.
+        estado_registro="aprobado",
     )
     db.add(usuario);db.commit();db.refresh(usuario)
-    return {"mensaje":"Registro recibido. Un administrador debe aprobar tu cuenta.","estado":"pendiente"}
+    return {"mensaje":"Registro completado. Ya podés ingresar y realizar pedidos. La compra mínima es de 6 prendas.","estado":"aprobado"}
 @router.post("/login",response_model=AuthResponse)
 def login(data:LoginRequest,db:Session=Depends(get_db)):
     usuario=get_usuario_by_email(db,data.email.strip().lower())

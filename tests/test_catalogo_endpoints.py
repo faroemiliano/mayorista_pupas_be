@@ -257,6 +257,44 @@ def test_catalogo_publico_oculta_agotados_y_los_muestra_al_reponer(
     assert repuestos_publicos.json()["items"][0]["stock_disponible"] == "3.00"
 
 
+def test_visitante_puede_ver_precios_publicos_de_bikinis(
+    public_client: TestClient,
+    db: Session,
+):
+    categoria = Categoria(nombre="Bikinis", slug="bikinis", activo=True)
+    producto = Producto(
+        dux_codigo="BIKINI-PUBLICO",
+        nombre="Bikini público",
+        slug="bikini-publico",
+        habilitado=True,
+        categoria=categoria,
+    )
+    producto.stocks.append(StockProducto(
+        dux_id_deposito=1,
+        nombre_deposito="Central",
+        stock_real=3,
+        stock_reservado=0,
+        stock_disponible=3,
+    ))
+    producto.precios.append(PrecioProducto(
+        dux_id_lista=4710,
+        nombre_lista="MAYORISTA",
+        precio=12000,
+    ))
+    db.add(producto)
+    db.commit()
+
+    response = public_client.get("/api/productos/")
+
+    assert response.status_code == 200
+    assert response.json()["items"][0]["precio_mayorista"] == "12000.00"
+
+    detalle = public_client.get(f"/api/productos/{producto.id}")
+
+    assert detalle.status_code == 200
+    assert detalle.json()["precio_mayorista"] == "12000.00"
+
+
 def test_filtrar_por_nombre_de_categoria_incluye_variantes_migradas(
     client: TestClient,
     db: Session,

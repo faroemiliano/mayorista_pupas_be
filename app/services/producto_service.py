@@ -135,6 +135,13 @@ def get_imagen_producto_service(
 # PRECIOS DEL CATÁLOGO MAYORISTA
 # =========================================================
 
+def _precios_publicos_para_producto(producto: Producto) -> bool:
+    """Permite mostrar precios sin sesión sólo para la colección Bikinis."""
+    categoria = producto.categoria
+    if categoria is None:
+        return False
+    return categoria.slug.casefold() == "bikinis" or categoria.nombre.strip().casefold() == "bikinis"
+
 def aplicar_datos_catalogo(
     producto: Producto,
     mostrar_precios: bool = True,
@@ -160,9 +167,10 @@ def aplicar_datos_catalogo(
         or precio_mayorista
     )
 
-    producto.precio_mayorista = precio_mayorista if mostrar_precios else None
+    precios_visibles = mostrar_precios or _precios_publicos_para_producto(producto)
+    producto.precio_mayorista = precio_mayorista if precios_visibles else None
     producto.precio_24_productos = (
-        precio_24_productos if mostrar_precios else None
+        precio_24_productos if precios_visibles else None
     )
 
     stock_disponible = sumar_stock_fuente_activa(producto.stocks)

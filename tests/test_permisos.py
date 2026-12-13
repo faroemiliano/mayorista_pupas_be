@@ -146,6 +146,18 @@ def test_registro_guarda_perfil_comercial(public_client, db):
     assert usuario.domicilio == "Calle Prueba 123"
     assert usuario.canal_venta == "ambos"
     assert usuario.tienda_online_url == "https://tienda.example.com"
+    assert usuario.estado_registro == "aprobado"
+    assert response.json() == {
+        "mensaje": "Registro completado. Ya podés ingresar y realizar pedidos. La compra mínima es de 6 prendas.",
+        "estado": "aprobado",
+    }
+
+    login = public_client.post("/api/auth/login", json={
+        "email": "tienda.prueba@test.local",
+        "password": "password-seguro",
+    })
+    assert login.status_code == 200, login.text
+    assert login.json()["usuario"]["estado_registro"] == "aprobado"
 
 
 def test_registro_indica_en_espanol_cuando_falta_apellido(public_client):
