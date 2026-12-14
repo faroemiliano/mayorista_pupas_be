@@ -29,9 +29,13 @@ def verificar_password(password:str,hashed:str)->bool:return password_hash.verif
 def get_usuario_opcional(credentials:HTTPAuthorizationCredentials|None=Depends(bearer),db:Session=Depends(get_db))->Usuario|None:
     if credentials is None:return None
     try: usuario_id=int(jwt.decode(credentials.credentials,settings.AUTH_SECRET_KEY,algorithms=["HS256"])["sub"])
-    except (InvalidTokenError,KeyError,ValueError) as error: raise HTTPException(status_code=401,detail="Sesión inválida o vencida.") from error
+    except (InvalidTokenError,KeyError,ValueError):
+        # Los endpoints públicos también pueden recibir un token viejo que el
+        # navegador conserva en localStorage. No debe bloquear el catálogo;
+        # los endpoints protegidos siguen rechazándolo en require_cliente.
+        return None
     usuario=get_usuario_by_id(db,usuario_id)
-    if usuario is None or not usuario.activo:raise HTTPException(status_code=401,detail="Usuario no habilitado.")
+    if usuario is None or not usuario.activo:return None
     return usuario
 def require_cliente(usuario:Usuario|None=Depends(get_usuario_opcional))->Usuario:
     if usuario is None:raise HTTPException(status_code=401,detail="Tenés que iniciar sesión.")

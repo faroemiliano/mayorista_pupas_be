@@ -216,4 +216,16 @@ def test_visitante_puede_ver_precios(public_client, db):
     por_slug = public_client.get("/api/productos/slug/publico")
     assert por_slug.status_code == 200
     assert por_slug.json()["precio_mayorista"] == "1000.00"
+
+
+def test_token_invalido_no_bloquea_usuario_opcional(db):
+    from fastapi.security import HTTPAuthorizationCredentials
+    from app.core.security import get_usuario_opcional
+
+    credentials = HTTPAuthorizationCredentials(
+        scheme="Bearer",
+        credentials="token-vencido",
+    )
+
+    assert get_usuario_opcional(credentials=credentials, db=db) is None
 import pytest
