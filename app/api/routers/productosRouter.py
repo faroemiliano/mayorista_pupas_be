@@ -109,7 +109,6 @@ def listar_productos(
         page=page,
         limit=limit,
         orden=orden,
-        mostrar_precios=usuario is not None,
     )
 
 
@@ -221,7 +220,7 @@ def obtener_producto_por_slug(
 
     producto = get_producto_by_slug_service(
         db,
-        slug, mostrar_precios=usuario is not None,
+        slug,
     )
 
     if producto is None:
@@ -252,7 +251,7 @@ def obtener_producto(
 
     producto = get_producto_service(
         db,
-        producto_id, mostrar_precios=usuario is not None,
+        producto_id,
     )
 
     if producto is None:

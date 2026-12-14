@@ -135,16 +135,8 @@ def get_imagen_producto_service(
 # PRECIOS DEL CATÁLOGO MAYORISTA
 # =========================================================
 
-def _precios_publicos_para_producto(producto: Producto) -> bool:
-    """Permite mostrar precios sin sesión sólo para la colección Bikinis."""
-    categoria = producto.categoria
-    if categoria is None:
-        return False
-    return categoria.slug.casefold() == "bikinis" or categoria.nombre.strip().casefold() == "bikinis"
-
 def aplicar_datos_catalogo(
     producto: Producto,
-    mostrar_precios: bool = True,
     reserva_local: Decimal = Decimal("0.00"),
 ) -> Producto:
 
@@ -167,11 +159,8 @@ def aplicar_datos_catalogo(
         or precio_mayorista
     )
 
-    precios_visibles = mostrar_precios or _precios_publicos_para_producto(producto)
-    producto.precio_mayorista = precio_mayorista if precios_visibles else None
-    producto.precio_24_productos = (
-        precio_24_productos if precios_visibles else None
-    )
+    producto.precio_mayorista = precio_mayorista
+    producto.precio_24_productos = precio_24_productos
 
     stock_disponible = sumar_stock_fuente_activa(producto.stocks)
 
@@ -193,7 +182,6 @@ def aplicar_datos_catalogo(
 def get_producto_service(
     db: Session,
     producto_id: int,
-    mostrar_precios: bool = True,
 ) -> Producto | None:
 
     producto = get_producto(
@@ -206,7 +194,6 @@ def get_producto_service(
 
     producto = aplicar_datos_catalogo(
         producto,
-        mostrar_precios,
         Decimal(cantidades_reservadas(db, {producto.id}).get(producto.id, 0)),
     )
     reservas_talle = cantidades_reservadas_por_talle(db, {producto.id})
@@ -221,7 +208,6 @@ def get_producto_service(
 def get_producto_by_slug_service(
     db: Session,
     slug: str,
-    mostrar_precios: bool = True,
 ) -> Producto | None:
 
     producto = get_producto_by_slug(
@@ -234,7 +220,6 @@ def get_producto_by_slug_service(
 
     producto = aplicar_datos_catalogo(
         producto,
-        mostrar_precios,
         Decimal(cantidades_reservadas(db, {producto.id}).get(producto.id, 0)),
     )
     reservas_talle = cantidades_reservadas_por_talle(db, {producto.id})
@@ -259,7 +244,6 @@ def get_productos_service(
     page: int = 1,
     limit: int = 20,
     orden: str = "nombre_asc",
-    mostrar_precios: bool = True,
 ) -> dict:
 
     productos, total, stock_unidades_total = get_productos(
@@ -282,7 +266,6 @@ def get_productos_service(
     for producto in productos:
         aplicar_datos_catalogo(
             producto,
-            mostrar_precios,
             Decimal(reservas.get(producto.id, 0)),
         )
         producto.talles = _talles_catalogo(producto, reservas_talle)
