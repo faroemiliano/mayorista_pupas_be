@@ -104,6 +104,10 @@ def _generar_codigo(db: Session) -> str:
             return codigo
 
 
+class ImportesActualizados(PedidoError):
+    pass
+
+
 class IntentoIncompatible(PedidoError):
     pass
 
@@ -116,7 +120,7 @@ def buscar_intento(db: Session, usuario_id: int, intento_id: str) -> Pedido | No
 
 
 def _huella_pedido(data: PedidoCreateRequest) -> str:
-    datos = data.model_dump(mode="json", exclude={"intento_id"})
+    datos = data.model_dump(mode="json", exclude={"intento_id", "version_importes"})
     datos["items"].sort(key=lambda item: (item["producto_id"], item["talle"], item["cantidad"]))
     return hashlib.sha256(json.dumps(datos, sort_keys=True).encode()).hexdigest()
 
@@ -149,6 +153,17 @@ def crear_pedido_service(db: Session, data: PedidoCreateRequest, usuario: Usuari
         )
     except CarritoError as error:
         raise PedidoError(str(error), detalle=error.detalle()) from error
+
+    if data.version_importes != calculo["version_importes"]:
+        mensaje = (
+            "Los importes cambiaron. Revisá el carrito antes de confirmar."
+            if data.version_importes else
+            "Actualizá la página y revisá los importes antes de confirmar."
+        )
+        raise ImportesActualizados(mensaje, detalle={
+            "code": "IMPORTES_ACTUALIZADOS",
+            "message": mensaje,
+        })
 
     pedido = Pedido(
         intento_id=intento_id,

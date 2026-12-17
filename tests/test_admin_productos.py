@@ -1,3 +1,4 @@
+from tests.test_pedidos import version_carrito
 from decimal import Decimal
 from datetime import datetime, timezone
 
@@ -49,6 +50,7 @@ def test_analitica_clasifica_productos_y_rankea_clientes_por_importe(client, db)
             "localidad": "Rosario",
             "direccion": "Calle 123",
             "items": [{"producto_id": vendido.id, "cantidad": 50}],
+            "version_importes": version_carrito(client, [{"producto_id": vendido.id, "cantidad": 50}]),
         },
     )
     assert pedido.status_code == 201
@@ -89,6 +91,7 @@ def test_analitica_no_cuenta_pedidos_cancelados(client, db):
             "localidad": "Rosario",
             "direccion": "Calle 123",
             "items": [{"producto_id": producto.id, "cantidad": 50}],
+            "version_importes": version_carrito(client, [{"producto_id": producto.id, "cantidad": 50}]),
         },
     ).json()
     response = client.patch(

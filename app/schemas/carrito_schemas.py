@@ -45,6 +45,7 @@ class CarritoItemResponse(BaseModel):
 
 
 class CarritoCalcularResponse(BaseModel):
+    version_importes: str
     items: list[CarritoItemResponse]
     cantidad_productos_diferentes: int
     cantidad_unidades: int

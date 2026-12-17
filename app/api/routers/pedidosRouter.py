@@ -26,6 +26,7 @@ from app.services.dux_pedido_service import (
 from app.services.pedido_service import (
     PedidoError,
     IntentoIncompatible,
+    ImportesActualizados,
     buscar_intento,
     actualizar_estado_pedido_service,
     actualizar_estados_pedidos_lote_service,
@@ -56,7 +57,7 @@ def crear_pedido(
         if envio_automatico_dux_habilitado():
             background_tasks.add_task(enviar_pedido_dux_en_segundo_plano, pedido.id)
         return pedido
-    except IntentoIncompatible as error:
+    except (IntentoIncompatible, ImportesActualizados) as error:
         raise HTTPException(status_code=409, detail=error.detalle) from error
     except PedidoError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error.detalle) from error

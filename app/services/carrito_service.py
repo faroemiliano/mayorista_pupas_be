@@ -1,3 +1,5 @@
+import hashlib
+import json
 from collections import defaultdict
 from decimal import Decimal
 
@@ -78,6 +80,17 @@ def _obtener_precio(
 # =========================================================
 # CALCULAR CARRITO
 # =========================================================
+
+def _version_importes(items: list[dict], aplica_precio_24: bool) -> str:
+    # Las líneas ya están agrupadas y ordenadas por producto y talle.
+    # Cantidad y ambos precios determinan subtotales, descuento y total.
+    lineas = [
+        (item["producto_id"], item["talle"], item["cantidad"],
+         str(item["precio_mayorista"].normalize()), str(item["precio_unitario"].normalize()))
+        for item in items
+    ]
+    return hashlib.sha256(json.dumps([aplica_precio_24, lineas]).encode()).hexdigest()
+
 
 def calcular_carrito_service(
     db: Session,
@@ -245,6 +258,7 @@ def calcular_carrito_service(
         })
 
     return {
+        "version_importes": _version_importes(items_resultado, aplica_precio_24),
         "items": items_resultado,
         "cantidad_productos_diferentes": (
             cantidad_diferentes

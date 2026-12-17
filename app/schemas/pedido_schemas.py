@@ -17,6 +17,8 @@ PedidoEstado = Literal[
 
 class PedidoCreateRequest(BaseModel):
     intento_id: UUID4 | None = None
+    # Los reintentos de pedidos anteriores aún pueden llegar sin versión.
+    version_importes: str | None = Field(default=None, max_length=64)
     cliente_nombre: str = Field(min_length=2, max_length=150)
     cliente_telefono: str = Field(min_length=6, max_length=50)
     cliente_email: str | None = Field(default=None, max_length=200)

@@ -14,8 +14,16 @@ from app.models.pedido_historico_wordpress import PedidoHistoricoWordpress, Pedi
 from app.repositories.reserva_stock_repository import reconciliar_reservas_enviadas
 
 
-def pedido_payload(producto_id: int, cantidad: int = 24) -> dict:
+def version_carrito(client, items):
+    respuesta = client.post("/api/carrito/calcular", json={"items": items})
+    # Algunos casos prueban el rechazo de un carrito sin stock.
+    return respuesta.json().get("version_importes")
+
+
+def pedido_payload(client, producto_id: int, cantidad: int = 24) -> dict:
+    items = [{"producto_id": producto_id, "cantidad": cantidad}]
     return {
+        "version_importes": version_carrito(client, items),
         "cliente_nombre": "Ana Pérez",
         "cliente_telefono": "1155551234",
         "cliente_email": "ana@example.com",
@@ -23,12 +31,7 @@ def pedido_payload(producto_id: int, cantidad: int = 24) -> dict:
         "localidad": "Morón",
         "direccion": "Calle 123",
         "observaciones": "Entregar por la tarde",
-        "items": [
-            {
-                "producto_id": producto_id,
-                "cantidad": cantidad,
-            }
-        ],
+        "items": items,
     }
 
 
@@ -49,7 +52,7 @@ def test_crear_pedido_guarda_totales_e_items(
 
     response = client.post(
         "/api/pedidos/",
-        json=pedido_payload(producto.id),
+        json=pedido_payload(client, producto.id),
     )
 
     assert response.status_code == 201, response.text
@@ -84,7 +87,7 @@ def test_crear_pedido_acepta_provincia_de_un_caracter(client: TestClient, db: Se
     db.commit()
     assert client.put("/api/carrito/reserva", json={"items": [{"producto_id": producto.id, "talle": "1", "cantidad": 1}]}).status_code == 200
 
-    payload = pedido_payload(producto.id, cantidad=1)
+    payload = pedido_payload(client, producto.id, cantidad=1)
     payload["provincia"] = "B"
     response = client.post("/api/pedidos/", json=payload)
 
@@ -106,7 +109,7 @@ def test_pedido_confirmado_programa_envio_automatico_a_dux(client: TestClient, d
         lambda pedido_id: pedidos_enviados.append(pedido_id),
     )
 
-    response = client.post("/api/pedidos/", json=pedido_payload(producto.id))
+    response = client.post("/api/pedidos/", json=pedido_payload(client, producto.id))
 
     assert response.status_code == 201
     assert pedidos_enviados == [response.json()["id"]]
@@ -121,7 +124,7 @@ def test_pedido_permite_compra_por_unidad(
 
     response = client.post(
         "/api/pedidos/",
-        json=pedido_payload(producto.id, cantidad=1),
+        json=pedido_payload(client, producto.id, cantidad=1),
     )
 
     assert response.status_code == 201, response.text
@@ -137,7 +140,7 @@ def test_pedido_permite_seis_prendas_sin_minimo_monetario(
 
     response = client.post(
         "/api/pedidos/",
-        json=pedido_payload(producto.id, cantidad=6),
+        json=pedido_payload(client, producto.id, cantidad=6),
     )
 
     assert response.status_code == 201, response.text
@@ -158,7 +161,7 @@ def test_admin_lista_y_actualiza_estado_del_pedido(
     db.commit()
     pedido = client.post(
         "/api/pedidos/",
-        json=pedido_payload(producto.id),
+        json=pedido_payload(client, producto.id),
     ).json()
 
     listado = client.get(
@@ -180,8 +183,8 @@ def test_admin_lista_y_actualiza_estado_del_pedido(
 def test_admin_actualiza_estado_de_varios_pedidos_a_la_vez(client: TestClient, db: Session):
     producto = crear_producto(db, 12, precio_mayorista=Decimal("6000.00"), precio_24=Decimal("5000.00"))
     db.commit()
-    primero = client.post("/api/pedidos/", json=pedido_payload(producto.id, cantidad=1)).json()
-    segundo = client.post("/api/pedidos/", json=pedido_payload(producto.id, cantidad=1)).json()
+    primero = client.post("/api/pedidos/", json=pedido_payload(client, producto.id, cantidad=1)).json()
+    segundo = client.post("/api/pedidos/", json=pedido_payload(client, producto.id, cantidad=1)).json()
 
     response = client.patch("/api/admin/pedidos/estado-lote", json={
         "estado": "confirmado",
@@ -265,7 +268,7 @@ def test_crear_pedido_reserva_stock_y_evitar_sobreventa(
 
     primero = client.post(
         "/api/pedidos/",
-        json=pedido_payload(producto.id, cantidad=80),
+        json=pedido_payload(client, producto.id, cantidad=80),
     )
     assert primero.status_code == 201, primero.text
 
@@ -275,7 +278,7 @@ def test_crear_pedido_reserva_stock_y_evitar_sobreventa(
 
     segundo = client.post(
         "/api/pedidos/",
-        json=pedido_payload(producto.id, cantidad=21),
+        json=pedido_payload(client, producto.id, cantidad=21),
     )
     assert segundo.status_code == 400
     assert segundo.json()["detail"] == {
@@ -300,7 +303,7 @@ def test_pedido_rechaza_suma_de_talles_superior_al_stock_total(
     producto.stocks_talles[0].cantidad = 5
     producto.stocks_talles.append(StockTalleProducto(talle="2", cantidad=5))
     db.commit()
-    payload = pedido_payload(producto.id, cantidad=3)
+    payload = pedido_payload(client, producto.id, cantidad=3)
     payload["items"] = [
         {"producto_id": producto.id, "talle": "1", "cantidad": 3},
         {"producto_id": producto.id, "talle": "2", "cantidad": 3},
@@ -325,7 +328,7 @@ def test_cliente_puede_reintentar_pedido_sin_producto_agotado(
     agotado.stocks[0].stock_real = 0
     agotado.stocks[0].stock_disponible = 0
     db.commit()
-    payload = pedido_payload(agotado.id, cantidad=1)
+    payload = pedido_payload(client, agotado.id, cantidad=1)
     payload["items"] = [
         {"producto_id": agotado.id, "talle": "1", "cantidad": 1},
         {"producto_id": disponible.id, "talle": "1", "cantidad": 2},
@@ -338,6 +341,7 @@ def test_cliente_puede_reintentar_pedido_sin_producto_agotado(
     payload["items"] = [
         {"producto_id": disponible.id, "talle": "1", "cantidad": 2},
     ]
+    payload["version_importes"] = version_carrito(client, payload["items"])
     confirmado = client.post("/api/pedidos/", json=payload)
     assert confirmado.status_code == 201, confirmado.text
     assert confirmado.json()["items"][0]["producto_id"] == disponible.id
@@ -357,7 +361,7 @@ def test_cancelar_pedido_libera_reserva_local(
     db.commit()
     pedido = client.post(
         "/api/pedidos/",
-        json=pedido_payload(producto.id),
+        json=pedido_payload(client, producto.id),
     ).json()
 
     cancelado = client.patch(
@@ -381,7 +385,7 @@ def test_mis_pedidos_filtra_por_usuario(client: TestClient, db: Session):
 
     producto = crear_producto(db, 1, precio_mayorista=Decimal("6000.00"), precio_24=Decimal("5000.00"))
     db.commit()
-    propio = client.post("/api/pedidos/", json=pedido_payload(producto.id)).json()
+    propio = client.post("/api/pedidos/", json=pedido_payload(client, producto.id)).json()
     db.add(Pedido(
         usuario_id=999, codigo="PUP-AJENO", estado="pendiente",
         cliente_nombre="Otro cliente", cliente_telefono="11111111",
@@ -403,7 +407,7 @@ def test_pedido_cancelado_no_puede_enviarse_a_dux(client: TestClient, db: Sessio
 
     producto = crear_producto(db, 1, precio_mayorista=Decimal("6000.00"), precio_24=Decimal("5000.00"))
     db.commit()
-    pedido = client.post("/api/pedidos/", json=pedido_payload(producto.id)).json()
+    pedido = client.post("/api/pedidos/", json=pedido_payload(client, producto.id)).json()
     cancelado = client.patch(f"/api/admin/pedidos/{pedido['id']}/estado", json={"estado":"cancelado"})
     assert cancelado.status_code == 200
     monkeypatch.setattr(settings, "DUX_ESCRITURA_HABILITADA", True)
@@ -416,7 +420,7 @@ def test_pedido_cancelado_no_puede_enviarse_a_dux(client: TestClient, db: Sessio
 def test_nuevo_pedido_genera_notificacion_para_admin(client: TestClient, db: Session):
     producto = crear_producto(db, 1, precio_mayorista=Decimal("6000.00"), precio_24=Decimal("5000.00"))
     db.commit()
-    pedido = client.post("/api/pedidos/", json=pedido_payload(producto.id))
+    pedido = client.post("/api/pedidos/", json=pedido_payload(client, producto.id))
     assert pedido.status_code == 201
 
     response = client.get("/api/notificaciones/admin")
