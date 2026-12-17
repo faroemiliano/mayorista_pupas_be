@@ -2,7 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, UUID4
 
 from app.schemas.carrito_schemas import CarritoItemRequest
 
@@ -16,6 +16,7 @@ PedidoEstado = Literal[
 
 
 class PedidoCreateRequest(BaseModel):
+    intento_id: UUID4 | None = None
     cliente_nombre: str = Field(min_length=2, max_length=150)
     cliente_telefono: str = Field(min_length=6, max_length=50)
     cliente_email: str | None = Field(default=None, max_length=200)

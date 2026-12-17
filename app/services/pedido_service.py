@@ -1,9 +1,12 @@
 from datetime import date, datetime, time, timedelta
 from math import ceil
+import hashlib
+import json
 import secrets
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -101,11 +104,43 @@ def _generar_codigo(db: Session) -> str:
             return codigo
 
 
-def crear_pedido_service(db: Session, data: PedidoCreateRequest, usuario: Usuario) -> Pedido:
+class IntentoIncompatible(PedidoError):
+    pass
+
+
+def buscar_intento(db: Session, usuario_id: int, intento_id: str) -> Pedido | None:
+    return db.scalar(select(Pedido).where(
+        Pedido.usuario_id == usuario_id,
+        Pedido.intento_id == intento_id,
+    ))
+
+
+def _huella_pedido(data: PedidoCreateRequest) -> str:
+    datos = data.model_dump(mode="json", exclude={"intento_id"})
+    datos["items"].sort(key=lambda item: (item["producto_id"], item["talle"], item["cantidad"]))
+    return hashlib.sha256(json.dumps(datos, sort_keys=True).encode()).hexdigest()
+
+
+def _reintento(pedido: Pedido, huella: str | None) -> tuple[Pedido, bool]:
+    if pedido.intento_hash != huella:
+        raise IntentoIncompatible("Este intento ya corresponde a otro pedido. Revisá Mis pedidos.")
+    return pedido, False
+
+
+def crear_pedido_service(db: Session, data: PedidoCreateRequest, usuario: Usuario) -> tuple[Pedido, bool]:
+    """Devuelve el pedido y si esta solicitud lo creó."""
+    usuario_id = usuario.id
+    intento_id = str(data.intento_id) if data.intento_id else None
+    huella = _huella_pedido(data) if intento_id else None
     producto_ids = {item.producto_id for item in data.items}
     # Serializa pedidos concurrentes sobre los mismos productos. La validación,
     # el pedido y sus reservas se confirman en una única transacción.
     bloquear_productos(db, producto_ids)
+    # El primer envío puede haber reservado la última unidad disponible.
+    if intento_id:
+        anterior = buscar_intento(db, usuario_id, intento_id)
+        if anterior:
+            return _reintento(anterior, huella)
     try:
         calculo = calcular_carrito_service(
             db,
@@ -116,6 +151,8 @@ def crear_pedido_service(db: Session, data: PedidoCreateRequest, usuario: Usuari
         raise PedidoError(str(error), detalle=error.detalle()) from error
 
     pedido = Pedido(
+        intento_id=intento_id,
+        intento_hash=huella,
         usuario_id=usuario.id,
         codigo=_generar_codigo(db),
         estado="pendiente",
@@ -155,7 +192,16 @@ def crear_pedido_service(db: Session, data: PedidoCreateRequest, usuario: Usuari
         ))
 
     db.add(pedido)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        # Dos solicitudes con productos distintos no comparten el bloqueo.
+        db.rollback()
+        if intento_id:
+            anterior = buscar_intento(db, usuario_id, intento_id)
+            if anterior:
+                return _reintento(anterior, huella)
+        raise
     # Una vez asignado el ID interno, se usa como referencia corta y fácil de
     # comunicar. El temporal sólo existe dentro de esta transacción.
     pedido.codigo = f"PUP-{pedido.id}"
@@ -167,7 +213,7 @@ def crear_pedido_service(db: Session, data: PedidoCreateRequest, usuario: Usuari
               pedido_id=pedido.id, enviar_email=False)
     pedido_guardado = get_pedido(db, pedido.id) or pedido
     _notificar_reserva_pedido(db, pedido_guardado, usuario)
-    return pedido_guardado
+    return pedido_guardado, True
 
 
 def get_pedidos_service(

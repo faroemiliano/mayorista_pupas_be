@@ -1,7 +1,8 @@
 from datetime import date
 from typing import Literal
+from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.database.session import get_db
@@ -24,6 +25,8 @@ from app.services.dux_pedido_service import (
 )
 from app.services.pedido_service import (
     PedidoError,
+    IntentoIncompatible,
+    buscar_intento,
     actualizar_estado_pedido_service,
     actualizar_estados_pedidos_lote_service,
     crear_pedido_service,
@@ -40,17 +43,35 @@ admin_router = APIRouter(prefix="/api/admin/pedidos", tags=["Administración - P
 @router.post("/", response_model=PedidoResponse, status_code=status.HTTP_201_CREATED)
 def crear_pedido(
     data: PedidoCreateRequest,
+    response: Response,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(require_cliente),
 ):
     try:
-        pedido = crear_pedido_service(db, data, usuario)
+        pedido, creado = crear_pedido_service(db, data, usuario)
+        if not creado:
+            response.status_code = status.HTTP_200_OK
+            return pedido
         if envio_automatico_dux_habilitado():
             background_tasks.add_task(enviar_pedido_dux_en_segundo_plano, pedido.id)
         return pedido
+    except IntentoIncompatible as error:
+        raise HTTPException(status_code=409, detail=error.detalle) from error
     except PedidoError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error.detalle) from error
+
+
+@router.get("/intentos/{intento_id}", response_model=PedidoResponse)
+def recuperar_intento(
+    intento_id: UUID,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(require_cliente),
+):
+    pedido = buscar_intento(db, usuario.id, str(intento_id))
+    if pedido is None:
+        raise HTTPException(status_code=404, detail="Intento sin pedido registrado.")
+    return pedido
 
 
 @router.get("/mios", response_model=PedidoListadoResponse)
