@@ -33,6 +33,7 @@ from app.repositories.reserva_stock_repository import (
     liberar_reservas_pedido,
     liberar_reservas_carrito,
 )
+from app.services.carrito_guardado_service import CarritoModificado, consumir_carrito
 from app.services.carrito_service import CarritoError, calcular_carrito_service
 from app.services.notificacion_service import notificar
 
@@ -120,7 +121,7 @@ def buscar_intento(db: Session, usuario_id: int, intento_id: str) -> Pedido | No
 
 
 def _huella_pedido(data: PedidoCreateRequest) -> str:
-    datos = data.model_dump(mode="json", exclude={"intento_id", "version_importes"})
+    datos = data.model_dump(mode="json", exclude={"intento_id", "version_importes", "version_carrito", "usuario_carrito"})
     datos["items"].sort(key=lambda item: (item["producto_id"], item["talle"], item["cantidad"]))
     return hashlib.sha256(json.dumps(datos, sort_keys=True).encode()).hexdigest()
 
@@ -134,6 +135,8 @@ def _reintento(pedido: Pedido, huella: str | None) -> tuple[Pedido, bool]:
 def crear_pedido_service(db: Session, data: PedidoCreateRequest, usuario: Usuario) -> tuple[Pedido, bool]:
     """Devuelve el pedido y si esta solicitud lo creó."""
     usuario_id = usuario.id
+    if data.version_carrito is not None and data.usuario_carrito != usuario_id:
+        raise IntentoIncompatible("Cambió la sesión. Actualizá la página.")
     intento_id = str(data.intento_id) if data.intento_id else None
     huella = _huella_pedido(data) if intento_id else None
     producto_ids = {item.producto_id for item in data.items}
@@ -164,6 +167,13 @@ def crear_pedido_service(db: Session, data: PedidoCreateRequest, usuario: Usuari
             "code": "IMPORTES_ACTUALIZADOS",
             "message": mensaje,
         })
+
+    try:
+        consumir_carrito(db, usuario_id, data.version_carrito, data.items)
+    except CarritoModificado as error:
+        raise IntentoIncompatible(str(error), detalle={
+            "code": "CARRITO_MODIFICADO", "message": str(error),
+        }) from error
 
     pedido = Pedido(
         intento_id=intento_id,

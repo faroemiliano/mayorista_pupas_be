@@ -22,3 +22,4 @@ from app.models.usuario_wordpress import UsuarioWordpress
 from app.models.pedido_historico_wordpress import PedidoHistoricoWordpress, PedidoItemHistoricoWordpress
 from app.models.resena_cliente import ResenaCliente
 from app.models.portada_inicio import PortadaInicio
+from app.models.carrito_guardado import CarritoGuardado

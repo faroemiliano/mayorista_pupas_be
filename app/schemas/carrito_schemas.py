@@ -54,3 +54,49 @@ class CarritoCalcularResponse(BaseModel):
     subtotal_sin_descuento: Decimal
     descuento_aplicado: Decimal
     total: Decimal
+
+
+class GuardarCarritoRequest(BaseModel):
+    # Permite detectar un cambio de sesión en otra pestaña. La identidad
+    # autorizada proviene siempre del token.
+    usuario_id: int = Field(gt=0)
+    version: int = Field(ge=0)
+    items: list[CarritoItemRequest]
+
+    @field_validator("items")
+    @classmethod
+    def lineas_unicas(cls, items):
+        if len({(item.producto_id, item.talle) for item in items}) != len(items):
+            raise ValueError("Hay productos repetidos para el mismo talle.")
+        return items
+
+
+class LineaGuardada(CarritoItemRequest):
+    stock_disponible: int
+    nombre: str
+    imagen_url: str | None
+    talles: list[dict]
+
+
+class CarritoGuardadoResponse(BaseModel):
+    usuario_id: int
+    version: int
+    items: list[LineaGuardada]
+
+
+class LineaRecuperacion(CarritoItemRequest):
+    nombre: str
+    cantidad_cuenta: int
+    cantidad_final: int
+    precio_unitario: Decimal | None
+
+
+class VistaRecuperacion(BaseModel):
+    version: int
+    items: list[LineaRecuperacion]
+    version_importes: str | None
+    total: Decimal | None
+
+
+class ConfirmarRecuperacion(GuardarCarritoRequest):
+    version_importes: str = Field(min_length=64, max_length=64)

@@ -26,9 +26,6 @@ def get_productos_carrito(
                 Producto.stocks
             ),
             selectinload(Producto.stocks_talles),
-            selectinload(
-                Producto.imagenes
-            ),
         )
         .where(
             Producto.id.in_(producto_ids),
