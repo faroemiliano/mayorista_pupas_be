@@ -154,7 +154,7 @@ def actualizar_estado_pedido(
     db: Session = Depends(get_db),
 ):
     try:
-        pedido = actualizar_estado_pedido_service(db, pedido_id, data.estado, data.origen)
+        pedido = actualizar_estado_pedido_service(db, pedido_id, data.estado, data.origen, data.estado_anterior)
     except PedidoError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
     if pedido is None:
@@ -170,7 +170,7 @@ def actualizar_estado_pedidos_lote(
     try:
         return actualizar_estados_pedidos_lote_service(
             db,
-            [(item.id, item.origen) for item in data.pedidos],
+            [(item.id, item.origen, item.estado_anterior) for item in data.pedidos],
             data.estado,
         )
     except PedidoError as error:

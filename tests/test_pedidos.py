@@ -543,3 +543,39 @@ def test_reserva_enviada_espera_a_que_dux_impacte_el_pedido(db, monkeypatch):
     assert antiguo.reservas_stock[0].estado == "reconciliada"
     assert reciente.reservas_stock[0].estado == "enviada_dux"
     assert producto.stocks_talles[0].cantidad == 97
+
+
+def test_estado_desactualizado_no_libera_stock_ni_reabre_pedido(client, db):
+    producto = crear_producto(db, 1, Decimal("6000"), Decimal("5000"))
+    db.commit()
+    pedido = client.post("/api/pedidos/", json=pedido_payload(client, producto.id)).json()
+    url = f"/api/admin/pedidos/{pedido['id']}/estado"
+
+    def cambiar(estado, anterior):
+        return client.patch(url, json={"estado": estado, "estado_anterior": anterior})
+
+    assert cambiar("confirmado", "pendiente").status_code == 200
+    assert cambiar("cancelado", "pendiente").status_code == 409
+    assert client.get(f"/api/productos/{producto.id}").json()["stock_disponible"] == "76.00"
+    assert cambiar("cancelado", "confirmado").status_code == 200
+    assert cambiar("confirmado", "pendiente").status_code == 409
+    assert client.patch(url, json={"estado": "confirmado"}).status_code == 409
+    assert cambiar("cancelado", "confirmado").status_code == 200
+    assert db.get(Pedido, pedido["id"]).estado == "cancelado"
+    assert client.get(f"/api/productos/{producto.id}").json()["stock_disponible"] == "100.00"
+    assert db.query(Notificacion).filter_by(tipo="estado_pedido", pedido_id=pedido["id"]).count() == 2
+
+
+def test_lote_con_conflicto_no_cancela_otros_pedidos(client, db):
+    producto = crear_producto(db, 1, Decimal("6000"), Decimal("5000"))
+    db.commit()
+    ids = [client.post("/api/pedidos/", json=pedido_payload(client, producto.id)).json()["id"] for _ in range(2)]
+    assert client.patch(f"/api/admin/pedidos/{ids[1]}/estado", json={"estado": "confirmado"}).status_code == 200
+    respuesta = client.patch("/api/admin/pedidos/estado-lote", json={
+        "estado": "cancelado",
+        "pedidos": [{"id": pid, "estado_anterior": "pendiente"} for pid in ids],
+    })
+    assert respuesta.status_code == 409
+    assert [db.get(Pedido, pid).estado for pid in ids] == ["pendiente", "confirmado"]
+    assert db.query(ReservaStock).filter_by(estado="activa").count() == 2
+    assert db.query(Notificacion).filter_by(tipo="estado_pedido", pedido_id=ids[0]).count() == 0

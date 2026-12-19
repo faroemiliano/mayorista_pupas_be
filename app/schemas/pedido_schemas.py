@@ -32,11 +32,13 @@ class PedidoCreateRequest(BaseModel):
 
 
 class PedidoEstadoRequest(BaseModel):
+    estado_anterior: PedidoEstado | None = None
     estado: PedidoEstado
     origen: Literal["tienda", "wordpress"] = "tienda"
 
 
 class PedidoEstadoLoteItem(BaseModel):
+    estado_anterior: PedidoEstado | None = None
     id: int = Field(gt=0)
     origen: Literal["tienda", "wordpress"] = "tienda"
 

@@ -22,7 +22,7 @@ def filtros_cliente_habilitado_para_sitio():
 def notificar(db: Session, *, audiencia: str, tipo: str, titulo: str, mensaje: str,
               usuario_id: int | None = None, pedido_id: int | None = None,
               email: str | None = None, enviar_email: bool = False,
-              enlace_url: str | None = None) -> Notificacion:
+              enlace_url: str | None = None, commit: bool = True) -> Notificacion:
     # Las notificaciones comerciales y de pedidos quedan dentro de la plataforma.
     # El único email permitido es el de recuperación de contraseña, gestionado
     # directamente por authRouter.
@@ -31,8 +31,9 @@ def notificar(db: Session, *, audiencia: str, tipo: str, titulo: str, mensaje: s
                                 tipo=tipo, titulo=titulo, mensaje=mensaje, enlace_url=enlace_url,
                                 email_destino=None, email_estado="omitido")
     db.add(notificacion)
-    db.commit()
-    db.refresh(notificacion)
+    if commit:
+        db.commit()
+        db.refresh(notificacion)
     return notificacion
 
 

@@ -74,7 +74,7 @@ def _notificar_estado_pedido(db: Session, *, codigo: str, estado: str, nombre: s
     notificar(
         db, audiencia="cliente", tipo="estado_pedido", titulo=asunto, mensaje=mensaje,
         usuario_id=usuario_id, pedido_id=pedido_id, email=email,
-        enviar_email=False,
+        enviar_email=False, commit=False,
     )
 
 
@@ -414,89 +414,87 @@ def get_pedidos_admin_service(
             "total_paginas": ceil(total / limit) if total else 0}
 
 
-def actualizar_estado_pedido_service(db: Session, pedido_id: int, estado: str, origen: str = "tienda"):
-    if origen == "wordpress":
-        from app.models.pedido_historico_wordpress import PedidoHistoricoWordpress
-        pedido = db.scalar(select(PedidoHistoricoWordpress).where(PedidoHistoricoWordpress.id == pedido_id).with_for_update())
+class PedidoNoEncontrado(PedidoError):
+    pass
+
+
+def _cambiar_estados(db: Session, solicitudes: dict[tuple[int, str], str | None], estado: str):
+    from app.models.pedido_historico_wordpress import PedidoHistoricoWordpress
+
+    # Orden fijo incluso con lotes superpuestos. Refrescar objetos que la sesión
+    # pudiera haber leído antes de esperar el bloqueo de otra transacción.
+    bloqueados = {}
+    for origen, modelo in (("tienda", Pedido), ("wordpress", PedidoHistoricoWordpress)):
+        ids = [pid for pid, fuente in solicitudes if fuente == origen]
+        if ids:
+            consulta = (
+                select(modelo).where(modelo.id.in_(ids)).order_by(modelo.id)
+                .with_for_update().execution_options(populate_existing=True)
+            )
+            for pedido in db.scalars(consulta):
+                bloqueados[pedido.id, origen] = pedido
+
+    cambios = []
+    for referencia, anterior in solicitudes.items():
+        pid, origen = referencia
+        pedido = bloqueados.get(referencia)
         if pedido is None:
-            return None
-        estado_actual = _serializar_pedido_historico(pedido)["estado"]
-        if estado_actual == estado:
-            return _serializar_pedido_historico(pedido)
-        pedido.estado_gestion = estado
-        db.commit();db.refresh(pedido)
-        facturacion = pedido.facturacion or {}
-        usuario = db.get(Usuario,pedido.usuario_id) if pedido.usuario_id else None
-        nombre = " ".join(filter(None,[facturacion.get("first_name"),facturacion.get("last_name")])).strip()
-        _notificar_estado_pedido(db,codigo=f"WP-{pedido.numero}",estado=estado,nombre=nombre or (usuario.nombre if usuario else "cliente"),
-                                 usuario_id=pedido.usuario_id,pedido_id=None,
-                                 email=facturacion.get("email") or (usuario.email if usuario else None))
-        return _serializar_pedido_historico(pedido)
-    pedido = get_pedido(db, pedido_id)
-    if pedido is None:
-        return None
-    if pedido.estado == estado:
-        return pedido
-    if pedido.estado == "cancelado" and estado != "cancelado":
-        raise PedidoError("Un pedido cancelado no puede reabrirse porque su stock ya fue liberado.")
-    if estado == "cancelado":
-        if pedido.dux_id_pedido is not None:
-            raise PedidoError("El pedido ya fue enviado. Cancelalo primero en Dux y luego sincronizá el catálogo.")
-        liberar_reservas_pedido(db, pedido.id)
-    pedido.estado = estado
+            raise PedidoNoEncontrado(f"El pedido {pid} no existe.")
+        historico = origen == "wordpress"
+        codigo = f"WP-{pedido.numero}" if historico else pedido.codigo
+        actual = estado_gestion_pedido_historico(pedido.estado, pedido.estado_gestion) if historico else pedido.estado
+        if actual == estado:
+            continue
+        if anterior is not None and actual != anterior:
+            raise PedidoError(
+                f"El pedido {codigo} cambió a «{ESTADO_PEDIDO_ETIQUETAS[actual]}». "
+                "No se aplicaron cambios. Revisá el estado actualizado antes de continuar."
+            )
+        if not historico:
+            if actual == "cancelado":
+                raise PedidoError(f"El pedido {codigo} está cancelado y no puede reabrirse porque su stock ya fue liberado.")
+            if estado == "cancelado" and pedido.dux_id_pedido is not None:
+                raise PedidoError("El pedido ya fue enviado. Cancelalo primero en Dux y luego sincronizá el catálogo.")
+        cambios.append({"id": pid, "origen": origen, "codigo": codigo})
+
+    # Los estados, reservas y avisos internos se guardan en la misma transacción.
+    for cambio in cambios:
+        pedido = bloqueados[cambio["id"], cambio["origen"]]
+        usuario = db.get(Usuario, pedido.usuario_id) if pedido.usuario_id else None
+        if cambio["origen"] == "wordpress":
+            pedido.estado_gestion = estado
+            facturacion = pedido.facturacion or {}
+            nombre = " ".join(filter(None, [facturacion.get("first_name"), facturacion.get("last_name")])).strip()
+            email = facturacion.get("email")
+            pedido_id = None
+        else:
+            if estado == "cancelado":
+                liberar_reservas_pedido(db, pedido.id)
+            pedido.estado = estado
+            nombre, email, pedido_id = pedido.cliente_nombre, pedido.cliente_email, pedido.id
+        _notificar_estado_pedido(
+            db, codigo=cambio["codigo"], estado=estado, nombre=nombre or (usuario.nombre if usuario else "cliente"),
+            usuario_id=pedido.usuario_id, pedido_id=pedido_id, email=email or (usuario.email if usuario else None),
+        )
     db.commit()
-    db.refresh(pedido)
-    usuario = db.get(Usuario,pedido.usuario_id) if pedido.usuario_id else None
-    _notificar_estado_pedido(db,codigo=pedido.codigo,estado=estado,nombre=pedido.cliente_nombre,
-                             usuario_id=pedido.usuario_id,pedido_id=pedido.id,
-                             email=pedido.cliente_email or (usuario.email if usuario else None))
-    return pedido
+    return bloqueados, cambios
+
+
+def actualizar_estado_pedido_service(
+    db: Session, pedido_id: int, estado: str, origen: str = "tienda", estado_anterior: str | None = None,
+):
+    referencia = (pedido_id, origen)
+    try:
+        pedidos, _ = _cambiar_estados(db, {referencia: estado_anterior}, estado)
+    except PedidoNoEncontrado:
+        return None
+    pedido = pedidos[referencia]
+    return _serializar_pedido_historico(pedido) if origen == "wordpress" else pedido
 
 
 def actualizar_estados_pedidos_lote_service(
-    db: Session,
-    pedidos: list[tuple[int, str]],
-    estado: str,
+    db: Session, pedidos: list[tuple[int, str, str | None]], estado: str,
 ) -> dict:
-    """Valida todo el lote antes de cambiar estados uno a uno.
-
-    Cada cambio conserva exactamente la misma lógica de reservas y avisos que
-    la acción individual. La validación previa evita dejar un lote a medias por
-    un pedido inexistente o cancelado que no puede reabrirse.
-    """
-    from app.models.pedido_historico_wordpress import PedidoHistoricoWordpress
-
-    vistos: set[tuple[int, str]] = set()
-    validados: list[tuple[int, str, str]] = []
-    for pedido_id, origen in pedidos:
-        referencia = (pedido_id, origen)
-        if referencia in vistos:
-            continue
-        vistos.add(referencia)
-        if origen == "wordpress":
-            pedido = db.scalar(select(PedidoHistoricoWordpress).where(PedidoHistoricoWordpress.id == pedido_id))
-            if pedido is None:
-                raise PedidoError(f"El pedido histórico {pedido_id} no existe.")
-            actual = _serializar_pedido_historico(pedido)["estado"]
-        else:
-            pedido = get_pedido(db, pedido_id)
-            if pedido is None:
-                raise PedidoError(f"El pedido {pedido_id} no existe.")
-            actual = pedido.estado
-            if actual == "cancelado" and estado != "cancelado":
-                raise PedidoError(f"El pedido {pedido.codigo} está cancelado y no puede reabrirse.")
-            if estado == "cancelado" and pedido.dux_id_pedido is not None:
-                raise PedidoError(f"El pedido {pedido.codigo} ya fue enviado a Dux y no puede cancelarse desde aquí.")
-        validados.append((pedido_id, origen, actual))
-
-    actualizados: list[dict[str, str | int]] = []
-    sin_cambios = 0
-    for pedido_id, origen, actual in validados:
-        if actual == estado:
-            sin_cambios += 1
-            continue
-        pedido_actualizado = actualizar_estado_pedido_service(db, pedido_id, estado, origen)
-        if pedido_actualizado is not None:
-            codigo = pedido_actualizado["codigo"] if isinstance(pedido_actualizado, dict) else pedido_actualizado.codigo
-            actualizados.append({"id": pedido_id, "origen": origen, "codigo": codigo})
-    return {"actualizados": len(actualizados), "sin_cambios": sin_cambios, "pedidos": actualizados}
+    solicitudes = {(pid, origen): anterior for pid, origen, anterior in pedidos}
+    _, cambios = _cambiar_estados(db, solicitudes, estado)
+    return {"actualizados": len(cambios), "sin_cambios": len(solicitudes) - len(cambios), "pedidos": cambios}
