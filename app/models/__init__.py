@@ -23,3 +23,4 @@ from app.models.pedido_historico_wordpress import PedidoHistoricoWordpress, Pedi
 from app.models.resena_cliente import ResenaCliente
 from app.models.portada_inicio import PortadaInicio
 from app.models.carrito_guardado import CarritoGuardado
+from app.models.compra_meta import CompraMeta

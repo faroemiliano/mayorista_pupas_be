@@ -1,3 +1,6 @@
+import asyncio
+from contextlib import asynccontextmanager, suppress
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -23,9 +26,23 @@ from app.api.routers.pedidosRouter import router as pedidos_router
 from app.api.routers.productosRouter import router as productos_router
 from app.api.routers.subcategoriasRouter import router as subcategorias_router
 from app.core.config import settings
+from app.services.compra_meta_service import habilitado as meta_habilitado, procesar_compras
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    tarea = asyncio.create_task(procesar_compras()) if meta_habilitado() else None
+    try:
+        yield
+    finally:
+        if tarea:
+            tarea.cancel()
+            with suppress(asyncio.CancelledError):
+                await tarea
 
 
 app = FastAPI(
+    lifespan=lifespan,
     title="Pupas Mayorista API",
     version="1.0.0",
 )

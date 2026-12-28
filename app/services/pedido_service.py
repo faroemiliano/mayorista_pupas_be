@@ -36,6 +36,7 @@ from app.repositories.reserva_stock_repository import (
 from app.services.carrito_guardado_service import CarritoModificado, consumir_carrito
 from app.services.carrito_service import CarritoError, calcular_carrito_service
 from app.services.notificacion_service import notificar
+from app.services.compra_meta_service import actualizar_compra_meta, guardar_atribucion
 
 
 class PedidoError(ValueError):
@@ -121,7 +122,7 @@ def buscar_intento(db: Session, usuario_id: int, intento_id: str) -> Pedido | No
 
 
 def _huella_pedido(data: PedidoCreateRequest) -> str:
-    datos = data.model_dump(mode="json", exclude={"intento_id", "version_importes", "version_carrito", "usuario_carrito"})
+    datos = data.model_dump(mode="json", exclude={"meta", "intento_id", "version_importes", "version_carrito", "usuario_carrito"})
     datos["items"].sort(key=lambda item: (item["producto_id"], item["talle"], item["cantidad"]))
     return hashlib.sha256(json.dumps(datos, sort_keys=True).encode()).hexdigest()
 
@@ -132,7 +133,7 @@ def _reintento(pedido: Pedido, huella: str | None) -> tuple[Pedido, bool]:
     return pedido, False
 
 
-def crear_pedido_service(db: Session, data: PedidoCreateRequest, usuario: Usuario) -> tuple[Pedido, bool]:
+def crear_pedido_service(db: Session, data: PedidoCreateRequest, usuario: Usuario, *, agente: str = "") -> tuple[Pedido, bool]:
     """Devuelve el pedido y si esta solicitud lo creó."""
     usuario_id = usuario.id
     if data.version_carrito is not None and data.usuario_carrito != usuario_id:
@@ -230,6 +231,8 @@ def crear_pedido_service(db: Session, data: PedidoCreateRequest, usuario: Usuari
     # Una vez asignado el ID interno, se usa como referencia corta y fácil de
     # comunicar. El temporal sólo existe dentro de esta transacción.
     pedido.codigo = f"PUP-{pedido.id}"
+    if usuario.rol == "cliente":
+        guardar_atribucion(db, pedido, data.meta, agente)
     liberar_reservas_carrito(db, usuario.id)
     db.commit()
     db.refresh(pedido)
@@ -471,6 +474,7 @@ def _cambiar_estados(db: Session, solicitudes: dict[tuple[int, str], str | None]
             if estado == "cancelado":
                 liberar_reservas_pedido(db, pedido.id)
             pedido.estado = estado
+            actualizar_compra_meta(db, pedido.id, estado)
             nombre, email, pedido_id = pedido.cliente_nombre, pedido.cliente_email, pedido.id
         _notificar_estado_pedido(
             db, codigo=cambio["codigo"], estado=estado, nombre=nombre or (usuario.nombre if usuario else "cliente"),

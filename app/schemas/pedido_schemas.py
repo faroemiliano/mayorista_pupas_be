@@ -16,6 +16,7 @@ PedidoEstado = Literal[
 
 
 class PedidoCreateRequest(BaseModel):
+    meta: dict | None = None
     usuario_carrito: int | None = Field(default=None, gt=0)
     version_carrito: int | None = Field(default=None, ge=0)
     intento_id: UUID4 | None = None

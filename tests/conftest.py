@@ -8,8 +8,15 @@ import app.models  # noqa: F401
 from app.database.base import Base
 from app.database.session import get_db
 from app.main import app
+from app.core.config import settings
 from app.core.security import get_usuario_opcional
 from app.models.usuario import Usuario
+
+
+@pytest.fixture(autouse=True)
+def desactivar_envios_meta(monkeypatch):
+    # El TestClient nunca debe iniciar un procesador con la base del entorno.
+    monkeypatch.setattr(settings, "META_ENVIOS_HABILITADOS", False)
 
 
 @pytest.fixture

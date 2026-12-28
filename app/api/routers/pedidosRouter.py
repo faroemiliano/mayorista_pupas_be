@@ -2,7 +2,7 @@ from datetime import date
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.database.session import get_db
@@ -23,6 +23,7 @@ from app.services.dux_pedido_service import (
     enviar_pedido_dux_en_segundo_plano,
     envio_automatico_dux_habilitado,
 )
+from app.services.compra_meta_service import revocar_atribucion
 from app.services.pedido_service import (
     PedidoError,
     IntentoIncompatible,
@@ -44,13 +45,14 @@ admin_router = APIRouter(prefix="/api/admin/pedidos", tags=["Administración - P
 @router.post("/", response_model=PedidoResponse, status_code=status.HTTP_201_CREATED)
 def crear_pedido(
     data: PedidoCreateRequest,
+    request: Request,
     response: Response,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(require_cliente),
 ):
     try:
-        pedido, creado = crear_pedido_service(db, data, usuario)
+        pedido, creado = crear_pedido_service(db, data, usuario, agente=request.headers.get("user-agent", ""))
         if not creado:
             response.status_code = status.HTTP_200_OK
             return pedido
@@ -73,6 +75,11 @@ def recuperar_intento(
     if pedido is None:
         raise HTTPException(status_code=404, detail="Intento sin pedido registrado.")
     return pedido
+
+
+@router.delete("/atribucion-meta", status_code=204)
+def retirar_consentimiento(db: Session = Depends(get_db), usuario: Usuario = Depends(require_cliente)):
+    revocar_atribucion(db, usuario.id)
 
 
 @router.get("/mios", response_model=PedidoListadoResponse)

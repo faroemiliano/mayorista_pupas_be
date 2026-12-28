@@ -1,4 +1,4 @@
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -66,6 +66,11 @@ class Settings(BaseSettings):
     IMAGENES_WEBP_QUALITY: int = 82
     IMAGENES_DESCARGA_MAX_BYTES: int = 15 * 1024 * 1024
     IMAGENES_AUDITORIA_CONCURRENCIA: int = 12
+    # API de conversiones de Meta
+    META_ENVIOS_HABILITADOS: bool = False
+    META_PIXEL_ID: str = ""
+    META_ACCESS_TOKEN: str = Field(default="", repr=False)
+
     # Google Analytics 4. Se configura únicamente en Render; el JSON de la
     # cuenta de servicio no se expone nunca al navegador.
     GA4_PROPERTY_ID: str = ""
