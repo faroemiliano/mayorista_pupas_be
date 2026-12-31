@@ -3,12 +3,14 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy import String, case, cast, func, or_, select
 from sqlalchemy.orm import Session
 from typing import Literal
 from app.core.security import hashear_password, require_admin
 from app.database.session import get_db
 from app.models.usuario import Usuario
+from app.models.usuario_wordpress import UsuarioWordpress
+from app.models.notificacion import Notificacion
 from app.models.pedido import Pedido
 from app.models.pedido_historico_wordpress import PedidoHistoricoWordpress, PedidoItemHistoricoWordpress
 from app.schemas.auth_schemas import UsuarioResponse
@@ -94,9 +96,32 @@ def _ultima_compra_cliente(
     return ultima.astimezone(timezone.utc)
 
 
+def _tipo_aprobacion():
+    # Primer día completo de altas automáticas en Argentina. La única alta
+    # del día de transición tiene un aviso de aprobación del administrador.
+    inicio = datetime(2026, 12, 14, 3, tzinfo=timezone.utc)
+    migrado = or_(
+        Usuario.origen.in_(("wordpress", "web+wordpress")),
+        Usuario.wordpress_id.is_not(None),
+        Usuario.id.in_(select(UsuarioWordpress.usuario_id)),
+    )
+    manual = Usuario.id.in_(select(Notificacion.usuario_id).where(
+        Notificacion.tipo == "registro_aprobado", Notificacion.usuario_id.is_not(None)
+    ))
+    return case(
+        (Usuario.estado_registro != "aprobado", None),
+        (migrado, "wordpress"),
+        (Usuario.origen != "web", None),
+        (manual, "manual"),
+        (Usuario.creado_en >= inicio, "automatica"),
+        else_=None,
+    )
+
+
 @router.get("/paginados")
 def listar_clientes_paginados(
     estado: Literal["pendiente", "aprobado", "rechazado"] | None = Query(default=None),
+    tipo_aprobacion: Literal["manual", "automatica"] | None = Query(default=None),
     cambio_clave: Literal["todos", "pendiente", "creada"] = Query(default="todos"),
     buscar: str | None = Query(default=None, max_length=150),
     page: int = Query(default=1, ge=1),
@@ -109,17 +134,23 @@ def listar_clientes_paginados(
         select(func.count(Usuario.id)).where(*filtros_cliente_habilitado_para_sitio())
     ) or 0
     estados = {"pendiente": 0, "aprobado": 0, "rechazado": 0}
-    for estado_registro, cantidad in db.execute(
-        select(Usuario.estado_registro, func.count(Usuario.id))
+    tipo = _tipo_aprobacion().label("tipo_aprobacion")
+    aprobaciones = {"manual": 0, "automatica": 0}
+    for estado_registro, metodo, cantidad in db.execute(
+        select(Usuario.estado_registro, tipo, func.count(Usuario.id))
         .where(base)
-        .group_by(Usuario.estado_registro)
+        .group_by(Usuario.estado_registro, tipo)
     ):
         if estado_registro in estados:
-            estados[estado_registro] = cantidad
+            estados[estado_registro] += cantidad
+        if metodo in aprobaciones:
+            aprobaciones[metodo] += cantidad
 
     filtros = [base]
     if estado:
         filtros.append(Usuario.estado_registro == estado)
+    if tipo_aprobacion:
+        filtros.append(tipo == tipo_aprobacion)
     if cambio_clave == "pendiente":
         filtros.append(Usuario.requiere_migracion_password.is_(True))
     elif cambio_clave == "creada":
@@ -133,15 +164,20 @@ def listar_clientes_paginados(
             Usuario.provincia.ilike(patron), cast(Usuario.id, String).ilike(patron),
         ))
     total = db.scalar(select(func.count(Usuario.id)).where(*filtros)) or 0
-    items = list(db.scalars(
-        select(Usuario)
+    filas = db.execute(
+        select(Usuario, tipo)
         .where(*filtros)
         .order_by(Usuario.creado_en.desc(), Usuario.id.desc())
         .offset((page - 1) * limit)
         .limit(limit)
-    ).all())
+    ).all()
+    items = [
+        {**UsuarioResponse.model_validate(usuario).model_dump(), "tipo_aprobacion": metodo}
+        for usuario, metodo in filas
+    ]
     return {
         "items": items,
+        "totales_aprobacion": aprobaciones,
         "total": total,
         "page": page,
         "limit": limit,
