@@ -3,14 +3,13 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import String, case, cast, func, or_, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.orm import Session
 from typing import Literal
 from app.core.security import hashear_password, require_admin
 from app.database.session import get_db
 from app.models.usuario import Usuario
-from app.models.usuario_wordpress import UsuarioWordpress
-from app.models.notificacion import Notificacion
+from app.repositories.usuario_repository import tipo_aprobacion_cliente
 from app.models.pedido import Pedido
 from app.models.pedido_historico_wordpress import PedidoHistoricoWordpress, PedidoItemHistoricoWordpress
 from app.schemas.auth_schemas import UsuarioResponse
@@ -96,28 +95,6 @@ def _ultima_compra_cliente(
     return ultima.astimezone(timezone.utc)
 
 
-def _tipo_aprobacion():
-    # Primer día completo de altas automáticas en Argentina. La única alta
-    # del día de transición tiene un aviso de aprobación del administrador.
-    inicio = datetime(2026, 12, 14, 3, tzinfo=timezone.utc)
-    migrado = or_(
-        Usuario.origen.in_(("wordpress", "web+wordpress")),
-        Usuario.wordpress_id.is_not(None),
-        Usuario.id.in_(select(UsuarioWordpress.usuario_id)),
-    )
-    manual = Usuario.id.in_(select(Notificacion.usuario_id).where(
-        Notificacion.tipo == "registro_aprobado", Notificacion.usuario_id.is_not(None)
-    ))
-    return case(
-        (Usuario.estado_registro != "aprobado", None),
-        (migrado, "wordpress"),
-        (Usuario.origen != "web", None),
-        (manual, "manual"),
-        (Usuario.creado_en >= inicio, "automatica"),
-        else_=None,
-    )
-
-
 @router.get("/paginados")
 def listar_clientes_paginados(
     estado: Literal["pendiente", "aprobado", "rechazado"] | None = Query(default=None),
@@ -134,7 +111,7 @@ def listar_clientes_paginados(
         select(func.count(Usuario.id)).where(*filtros_cliente_habilitado_para_sitio())
     ) or 0
     estados = {"pendiente": 0, "aprobado": 0, "rechazado": 0}
-    tipo = _tipo_aprobacion().label("tipo_aprobacion")
+    tipo = tipo_aprobacion_cliente().label("tipo_aprobacion")
     aprobaciones = {"manual": 0, "automatica": 0}
     for estado_registro, metodo, cantidad in db.execute(
         select(Usuario.estado_registro, tipo, func.count(Usuario.id))

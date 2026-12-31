@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.models.pedido import Pedido
 from app.models.pedido_historico_wordpress import PedidoHistoricoWordpress, PedidoItemHistoricoWordpress
 from app.models.usuario import Usuario
+from app.repositories.usuario_repository import tipo_aprobacion_cliente
 
 
 ESTADO_GESTION_POR_ESTADO_WOOCOMMERCE = {
@@ -155,6 +156,15 @@ def get_pedidos(
     )
 
 
+def _filtrar_aprobacion(consulta, tipo_aprobacion: str | None):
+    if not tipo_aprobacion:
+        return consulta
+    clientes = select(Usuario.id).where(
+        Usuario.rol == "cliente", tipo_aprobacion_cliente() == tipo_aprobacion
+    )
+    return consulta.where(Pedido.usuario_id.in_(clientes))
+
+
 def get_referencias_pedidos_admin(
     db: Session,
     estado: str | None,
@@ -165,6 +175,7 @@ def get_referencias_pedidos_admin(
     fecha_hasta: datetime | None = None,
     origen: str = "todos",
     orden: str = "fecha_desc",
+    tipo_aprobacion: str | None = None,
 ) -> tuple[list[tuple[str, int]], int, Decimal]:
     consultas = []
     if origen in ("todos", "tienda"):
@@ -188,9 +199,9 @@ def get_referencias_pedidos_admin(
             tienda = tienda.where(Pedido.creado_en >= fecha_desde)
         if fecha_hasta is not None:
             tienda = tienda.where(Pedido.creado_en < fecha_hasta)
-        consultas.append(tienda)
+        consultas.append(_filtrar_aprobacion(tienda, tipo_aprobacion))
 
-    if origen in ("todos", "wordpress"):
+    if not tipo_aprobacion and origen in ("todos", "wordpress"):
         wordpress = select(
             literal("wordpress").label("origen"),
             PedidoHistoricoWordpress.id.label("id"),
@@ -222,6 +233,8 @@ def get_referencias_pedidos_admin(
         )
         consultas.append(wordpress)
 
+    if not consultas:
+        return [], 0, Decimal("0")
     combinada = union_all(*consultas).subquery()
     total = db.scalar(select(func.count()).select_from(combinada)) or 0
     importe_total = db.scalar(
@@ -249,6 +262,7 @@ def get_conteos_estado_pedidos_admin(
     fecha_desde: datetime | None = None,
     fecha_hasta: datetime | None = None,
     origen: str = "todos",
+    tipo_aprobacion: str | None = None,
 ) -> dict[str, int]:
     """Obtiene todos los contadores de estado en una sola consulta.
 
@@ -270,9 +284,9 @@ def get_conteos_estado_pedidos_admin(
             tienda = tienda.where(Pedido.creado_en >= fecha_desde)
         if fecha_hasta is not None:
             tienda = tienda.where(Pedido.creado_en < fecha_hasta)
-        consultas.append(tienda)
+        consultas.append(_filtrar_aprobacion(tienda, tipo_aprobacion))
 
-    if origen in ("todos", "wordpress"):
+    if not tipo_aprobacion and origen in ("todos", "wordpress"):
         estado_historico = func.coalesce(
             PedidoHistoricoWordpress.estado_gestion,
             case(

@@ -58,3 +58,50 @@ def test_tipos_de_aprobacion_y_filtros(client, db):
     actualizar(uid, "aprobado")
     assert listar()["totales_aprobacion"] == {"manual": 2, "automatica": 1}
     assert client.get(URL, params={"tipo_aprobacion": "invalido"}).status_code == 422
+
+
+def test_pedidos_por_aprobacion_con_totales_y_paginacion(client, db):
+    from decimal import Decimal
+    from app.models.pedido import Pedido
+    from tests.test_carrito import crear_producto
+    from tests.test_pedidos import pedido_payload
+
+    fecha = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
+    for uid, origen in [(1, "web"), (2, "web"), (3, "wordpress")]:
+        db.add(Usuario(id=uid, nombre="Prueba", email=f"pedido{uid}@test.local",
+                       origen=origen, creado_en=fecha, estado_registro="aprobado"))
+    producto = crear_producto(db, 1)
+    db.commit()
+    assert client.patch(f"/api/admin/usuarios/2/estado", json={"estado": "aprobado"}).status_code == 200
+    for cantidad, uid in enumerate([1, 1, 2, 3], start=1):
+        r = client.post("/api/pedidos/", json=pedido_payload(client, producto.id, cantidad))
+        assert r.status_code == 201, r.text
+        pedido = db.get(Pedido, r.json()["id"])
+        pedido.usuario_id = uid
+        pedido.creado_en = fecha
+        if cantidad == 2:
+            pedido.estado = "confirmado"
+        db.commit()
+
+    def listar(**params):
+        r = client.get("/api/admin/pedidos/", params=params)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    assert listar()["total"] == 4
+    auto = listar(tipo_aprobacion="automatica", orden="total_desc", limit=1, page=2)
+    assert auto["total"] == auto["total_paginas"] == 2
+    assert auto["conteos_estado"]["confirmado"] == auto["conteos_estado"]["pendiente"] == 1
+    assert auto["items"][0]["cantidad_unidades"] == 1
+    assert Decimal(auto["importe_total"]) == 300
+    pagado = listar(tipo_aprobacion="automatica", estado="confirmado", buscar="Ana",
+                    fecha_desde="2026-12-20", fecha_hasta="2026-12-20")
+    assert pagado["total"] == 1 and Decimal(pagado["importe_total"]) == 200
+    assert pagado["conteos_estado"] == auto["conteos_estado"]
+    assert listar(tipo_aprobacion="automatica", fecha_desde="2026-12-21")["total"] == 0
+    assert listar(tipo_aprobacion="automatica", buscar="Inexistente")["total"] == 0
+    assert listar(tipo_aprobacion="manual")["items"][0]["usuario_id"] == 2
+    assert listar(tipo_aprobacion="manual")["total"] == 1
+    wp = listar(tipo_aprobacion="automatica", origen="wordpress")
+    assert wp["total"] == sum(wp["conteos_estado"].values()) == 0
+    assert client.get("/api/admin/pedidos/?tipo_aprobacion=invalido").status_code == 422

@@ -114,6 +114,7 @@ def obtener_pedido(
 @admin_router.get("/", response_model=PedidoListadoResponse)
 def listar_pedidos_admin(
     estado: str | None = Query(default=None, max_length=40),
+    tipo_aprobacion: Literal["automatica", "manual"] | None = None,
     origen: str = Query(default="todos", pattern="^(todos|tienda|wordpress)$"),
     buscar: str | None = Query(default=None, max_length=150),
     orden: Literal["fecha_desc", "total_desc", "total_asc", "unidades_desc", "unidades_asc"] = "fecha_desc",
@@ -131,6 +132,7 @@ def listar_pedidos_admin(
             fecha_hasta=fecha_hasta,
             origen=origen,
             orden=orden,
+            tipo_aprobacion=tipo_aprobacion,
         )
     except PedidoError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
